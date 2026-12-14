@@ -1,6 +1,40 @@
 # MODEL = 
 # SYSTEM =   #系统指令（比如 你是一个编程助手）
-# TOOLS = 
+TOOLS = [
+    {
+        "name": "write_file",
+        "description": "Write file contents",
+        "input_schema":  # 工具调用的输入参数的格式定义
+        {
+            "type": "object",  #类比python的字典
+            "properties":  # 这里面的参数名称要和下面函数的形参名称对应
+            {
+                "path":{"type":"string"},
+                "content":{"type":"string"},
+            },
+            "required":["path","content"]   # 必须提供的参数
+        }
+    },
+]
+
+
+# 读取文件 tool
+# path 路径； limit 最多返回多少行
+def run_read(path:str, limit:int):
+    with open(path, "r", encoding="utf-8") as f:   # "w"写入write，"r"读取read，"a"append追加
+        return f.read()
+
+# 写文件 tool
+def run_write(path:str, content:str):
+    with open(path, "w", encoding="utf-8") as f:   # "w"写入write，"r"读取read，"a"append追加
+        f.write(content)
+    return f"Write sucessfully: {path}"   # 格式化字符串 f""，f后面不能有空格
+
+TOOL_HANDLES = {
+    "read_file": run_read,
+    "write_file": run_write,
+}
+
 
 # messages 列表 存放多个字典 谁、说了什么
 def agent_loop(messages:list):
@@ -12,7 +46,7 @@ def agent_loop(messages:list):
             messages=messages,  #最开始用的是输入的messages，后面用的是不断添加的那个列表
             tools=TOOLS, max_tokens=8000,
         )
-        messages.append({"role":"user", "content": response.content})  #user可以理解为调用方
+        messages.append({"role":"assistant", "content": response.content})  #assistant 模型
 
         # 结束
         if response.stop_reason != "tool_use":
@@ -21,7 +55,10 @@ def agent_loop(messages:list):
         results = []
         for block in response.content:   # 内容块
             if block.type == "tool_use":
-                output = run_bash(block.input["command"])  # 工具运行的结果  command是key
+                handler = TOOL_HANDLES[block.name]  # 调用的tool函数名
+                # block.input与TOOLS的input_schema里的参数相对应
+                # **是解包字典，获得字典中所有的value
+                output = handler(**block.input)  # 工具运行结果
                 results.append({
                     "type":"tool_result",
                     "tool_use_id":block.id,
