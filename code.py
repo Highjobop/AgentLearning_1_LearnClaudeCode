@@ -53,6 +53,28 @@ TOOL_HANDLERS = {
     "write_file": run_write,
 }
 
+# 禁止执行 列表
+DENY_LIST = [
+    "rm -rf /",  # remove，尝试递归强制删除根目录下的内容
+    "sudo",  # superuser do，获取管理员权限
+    "shutdown",  # 关闭系统（≈关机）
+    "reboot",  # 重启系统，（≈重启电脑）
+    "mkfs",  # 	make filesystem，创建文件系统，通常涉及磁盘格式化
+    "dd if=",  # if 表示 input file；dd 用于底层数据复制与转换，可能涉及磁盘操作
+    "> /dev/sda",  # 输出重定向到磁盘设备（直接向磁盘设备写入数据，可能破坏原有数据）
+]
+
+# 拒绝列表检查，检查一条命令是否包含明确禁止的内容，输出具体违背了哪条
+def check_deny_list(command: str) -> str | None:
+    for pattern in DENY_LIST:
+        if pattern in command:
+            return f"Blocked:'{pattern}' is on the deny list"
+    return None
+
+# 检查权限，是否可以执行
+def check_permission(block) -> bool:  # -> bool 意思是返回值类型是bool
+    return False
+
 
 # messages 列表 存放多个字典 谁、说了什么
 def agent_loop(messages:list):
@@ -73,6 +95,18 @@ def agent_loop(messages:list):
         results = []
         for block in response.content:   # 内容块
             if block.type == "tool_use":
+                
+                #权限检查 不通过的情况
+                if not check_permission(block):
+                    results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": block.id,
+                            "content": "Permission denied.",
+                        }
+                    )
+                    continue
+                
                 handler = TOOL_HANDLERS[block.name]  # 调用的tool函数对象
                 # block.input与TOOLS的input_schema里的参数相对应
                 # **是解包字典为关键字参数，key作为参数名，value作为参数值
