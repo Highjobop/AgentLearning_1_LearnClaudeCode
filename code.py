@@ -1,5 +1,10 @@
+from pathlib import Path
+
+
 # MODEL = 
 # SYSTEM =   #系统指令（比如 你是一个编程助手）
+
+# ———————— S02 ————————
 TOOLS = [
     {
         "name": "read_file",
@@ -53,8 +58,9 @@ TOOL_HANDLERS = {
     "write_file": run_write,
 }
 
+# ———————— S03 ————————
 # 禁止执行 列表
-DENY_LIST = [
+DENY_COMMANDS = [
     "rm -rf /",  # remove，尝试递归强制删除根目录下的内容
     "sudo",  # superuser do，获取管理员权限
     "shutdown",  # 关闭系统（≈关机）
@@ -63,17 +69,86 @@ DENY_LIST = [
     "dd if=",  # if 表示 input file；dd 用于底层数据复制与转换，可能涉及磁盘操作
     "> /dev/sda",  # 输出重定向到磁盘设备（直接向磁盘设备写入数据，可能破坏原有数据）
 ]
+DENY_FILES = [
+    ".env",  # 环境变量配置文件
+]
 
-# 拒绝列表检查，检查一条命令是否包含明确禁止的内容，输出具体违背了哪条
-def check_deny_list(command: str) -> str | None:
-    for pattern in DENY_LIST:
-        if pattern in command:
-            return f"Blocked:'{pattern}' is on the deny list"
+# 权限规则 列表
+PERMISSION_RULES = [
+    {
+        "tools": ["write_file"],
+        "check": lambda args: Path(args["path"]).name == "note.md",  # Path(路径).name 获取文件名
+        "message": "修改学习笔记需要确认",
+    },
+    {
+        "tools": ["write_file"],
+        "check": lambda aa: Path(aa["path"]).name == "code.py",
+        "message": "修改源代码需要确认",
+    }
+]
+
+# 拒绝列表检查，检查一条命令/文件名是否包含明确禁止的内容，输出具体违背了哪条
+def check_deny_list(tool_name: str, args: dict) -> str | None:    
+    if tool_name in ["read_file", "write_file"]:
+        # 从路径中提取文件名，是否有拒绝执行的文件名
+        file_name = Path(args["path"]).name.lower()
+        if file_name in DENY_FILES:
+            return f"Blocked:'{file_name}' is on the deny list"
+    elif tool_name == "bash":
+    # 是否有拒绝执行的指令
+        for pattern in DENY_COMMANDS:
+            if pattern in args["command"]:
+                return f"Blocked:'{pattern}' is on the deny list"
     return None
 
-# 检查权限，是否可以执行
-def check_permission(block) -> bool:  # -> bool 意思是返回值类型是bool
-    return False
+
+# 判断是否需要询问用户审批
+def check_rules(tool_name: str, args: dict) -> str | None:
+    # 1. 遍历 PERMISSION_RULES
+    for rule in PERMISSION_RULES:
+        # 短路求值，第一个False后面不会执行。高效的同时，防止后面找不到工具而报错
+        # 判断工具名称和工具参数是否同时满足规则：有这个工具 且 文件名相同
+        if tool_name in rule["tools"] and rule["check"](args):
+            return rule["message"]
+    return None
+
+# 询问用户是否允许
+def ask_user(tool_name: str, args: dict, reason: str) -> str:
+    print(f"\n{reason}")  # 输出需要审批的内容（原因）
+    print(f"Tool: {tool_name}({args})")  # 具体是哪个工具（名称、参数）
+    choice = input("Allow? [y/n]").strip().lower()  # strip()去除字符串首尾的空白字符；lower()小写
+    return "allow" if choice in ["y", "yes"] else "deny"
+
+
+# 整合三个权限函数：检查权限，是否可以执行
+def check_permission(block) -> bool:  # -> bool 意思是返回值类型是bool    
+    
+    ret_deny = check_deny_list(block.name, block.input)
+    if ret_deny is not None:
+        print(ret_deny)
+        return False
+    
+    ret_rule = check_rules(block.name, block.input)
+    if ret_rule is not None:
+        ret_ask = ask_user(block.name, block.input, ret_rule)
+        if ret_ask == "deny":
+            return False
+        
+    return True
+
+
+# ———————— S04 ————————
+# 钩子注册表
+HOOKS = {
+    "UserPromptSubmit":[],
+    "PreToolUse":[],
+    "PostToolUse":[],
+    "Stop":[],
+}
+
+# 注册函数：将回调函数(callback)添加到对应事件的列表中
+def register_hook(event: str, callback):
+    HOOKS[event].append(callback)
 
 
 # messages 列表 存放多个字典 谁、说了什么
